@@ -159,6 +159,22 @@ app.post(
     res.status(201).json(await Category.create({ name: req.body.name }));
   }),
 );
+app.patch(
+  "/api/categories/:id",
+  auth,
+  admin,
+  wrap(async (req, res) => {
+    if (!id(req.params.id)) return bad(res, "Mã danh mục không hợp lệ.");
+    if (!text(req.body?.name, 100)) return bad(res, "Tên danh mục không hợp lệ.");
+    const category = await Category.findByIdAndUpdate(
+      req.params.id,
+      { name: req.body.name.trim() },
+      { new: true, runValidators: true },
+    );
+    if (!category) return res.status(404).json({ message: "Không tìm thấy danh mục." });
+    res.json(category);
+  }),
+);
 app.get(
   "/api/products",
   wrap(async (req, res) => {
