@@ -42,6 +42,13 @@ app.delete("/api/favorites/:id", auth, wrap(async (req, res) => {
 }));
 app.get("/api/reservations", auth, wrap(async (req, res) => {
   const filter = req.user.role === "admin" && req.query.all === "true" ? {} : { user: req.user._id };
+  const phone = req.query.phone;
+  if (phone !== undefined && phone !== "") {
+    // So khớp theo các chữ số, bỏ qua dấu cách/gạch/ngoặc trong số đã lưu.
+    const digits = typeof phone === "string" ? phone.replace(/\D/g, "") : "";
+    if (!digits || digits.length > 20) return bad(res, "Số điện thoại tìm kiếm không hợp lệ.");
+    filter.phone = { $regex: digits.split("").join("\\D*") };
+  }
   res.json(await Reservation.find(filter).sort({ time: -1 }));
 }));
 app.post("/api/reservations", auth, wrap(async (req, res) => {

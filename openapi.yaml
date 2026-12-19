@@ -1,0 +1,716 @@
+openapi: 3.0.3
+info:
+  title: Food HSU Backend API
+  version: 1.0.0
+  description: |
+    Tài liệu API của backend food-hsu-back (Express + MongoDB).
+    Cách test: dán nội dung file này vào https://editor.swagger.io, hoặc mở bằng VS Code extension "OpenAPI (Swagger) Editor".
+    Bước đầu: gọi POST /api/auth/login để lấy token, rồi bấm "Authorize" và nhập: Bearer <token>.
+    Tài khoản admin: tạo tài khoản bằng /api/auth/register, sau đó chạy `npm run admin -- <email>` để cấp quyền admin.
+servers:
+  - url: http://localhost:3000
+    description: Mặc định (PORT không set)
+  - url: http://192.168.3.124:3001
+    description: Địa chỉ frontend đang dùng (.env EXPO_PUBLIC_API_URL)
+tags:
+  - name: Health
+  - name: Auth
+  - name: Categories
+  - name: Products
+  - name: Favorites
+  - name: Orders
+  - name: Reservations
+  - name: Revenue
+  - name: Uploads
+security: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      description: MongoDB ObjectId (24 ký tự hex)
+      schema:
+        type: string
+        pattern: '^[a-fA-F0-9]{24}$'
+  responses:
+    BadRequest:
+      description: Dữ liệu không hợp lệ
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Message'
+    Unauthorized:
+      description: Chưa đăng nhập, token sai hoặc hết hạn
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Message'
+    Forbidden:
+      description: Không phải admin
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Message'
+    NotFound:
+      description: Không tìm thấy
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Message'
+    Conflict:
+      description: Xung đột dữ liệu (trùng khóa hoặc trạng thái đã thay đổi)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Message'
+  schemas:
+    Message:
+      type: object
+      properties:
+        message:
+          type: string
+    Category:
+      type: object
+      properties:
+        _id: { type: string, example: 65f0a1b2c3d4e5f607182930 }
+        name: { type: string, example: Đồ uống }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    CategoryInput:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 100
+          example: Đồ uống
+    Product:
+      type: object
+      properties:
+        _id: { type: string }
+        name: { type: string, maxLength: 100 }
+        description: { type: string, maxLength: 2000 }
+        price: { type: integer, minimum: 0, description: Số nguyên an toàn (VND) }
+        image: { type: string, description: URL http(s) hoặc /api/images/<id> }
+        category:
+          oneOf:
+            - type: string
+            - $ref: '#/components/schemas/Category'
+        available: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ProductInput:
+      type: object
+      required: [name, price, category]
+      properties:
+        name: { type: string, maxLength: 100, example: Trà sữa trân châu }
+        description: { type: string, maxLength: 2000, default: '' }
+        price: { type: integer, minimum: 0, example: 35000 }
+        image:
+          type: string
+          maxLength: 2048
+          default: ''
+          description: Rỗng, URL http(s), hoặc /api/images/<24 hex> (lấy từ POST /api/uploads)
+        category: { type: string, pattern: '^[a-fA-F0-9]{24}$', description: ID danh mục đã tồn tại }
+        available: { type: boolean, default: true }
+    OrderItemInput:
+      type: object
+      required: [product, quantity]
+      properties:
+        product: { type: string, pattern: '^[a-fA-F0-9]{24}$' }
+        quantity: { type: integer, minimum: 1, maximum: 100 }
+    OrderInput:
+      type: object
+      required: [recipient, phone, address, items]
+      properties:
+        recipient: { type: string, maxLength: 100, example: Nguyễn Văn A }
+        phone: { type: string, minLength: 8, maxLength: 20, pattern: '^[+\d\s().-]{8,20}$', example: '0901234567' }
+        address: { type: string, maxLength: 300 }
+        note: { type: string, maxLength: 500, default: '' }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          description: Không được trùng product
+          items: { $ref: '#/components/schemas/OrderItemInput' }
+    Order:
+      type: object
+      properties:
+        _id: { type: string }
+        user: { type: string }
+        recipient: { type: string }
+        phone: { type: string }
+        address: { type: string }
+        note: { type: string }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              product: { type: string }
+              name: { type: string, description: Snapshot tên món lúc đặt }
+              price: { type: integer, description: Snapshot giá lúc đặt }
+              quantity: { type: integer }
+        total: { type: integer }
+        status:
+          type: string
+          enum: [pending, preparing, delivering, completed, cancelled]
+        completedAt: { type: string, format: date-time, nullable: true }
+        fulfillment: { type: string, example: delivery }
+        payment: { type: string, example: cash_on_delivery }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    OrderStatusInput:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [preparing, delivering, completed, cancelled]
+          description: |
+            Chuyển trạng thái hợp lệ: pending→preparing, preparing→delivering,
+            delivering→completed, pending→cancelled. Sai trạng thái trước sẽ trả 409.
+    Reservation:
+      type: object
+      properties:
+        _id: { type: string }
+        user: { type: string }
+        name: { type: string }
+        phone: { type: string }
+        guests: { type: integer, minimum: 1, maximum: 100 }
+        time: { type: string, format: date-time }
+        status:
+          type: string
+          enum: [booked, arrived, completed, cancelled]
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ReservationInput:
+      type: object
+      required: [name, phone, guests, time]
+      properties:
+        name: { type: string, maxLength: 100 }
+        phone: { type: string, pattern: '^[+\d\s().-]{8,20}$', example: '0901234567' }
+        guests: { type: integer, minimum: 1, maximum: 100 }
+        time:
+          type: string
+          example: '2027-01-15T12:00:00.000Z'
+          description: |
+            Phải ở tương lai, đúng định dạng YYYY-MM-DDTHH:mm:00.000Z (giây = 0, mili giây = 0, UTC).
+            Mỗi khung giờ chỉ có một đặt bàn đang booked/arrived (trùng sẽ trả 409).
+    ReservationStatusInput:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [arrived, completed, cancelled]
+          description: arrived từ booked; completed từ arrived; cancelled từ booked.
+    AuthUser:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        email: { type: string }
+        role: { type: string, enum: [customer, admin] }
+    LoginInput:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, example: user@example.com }
+        password: { type: string, example: password123 }
+    RegisterInput:
+      type: object
+      required: [name, email, password]
+      properties:
+        name: { type: string, maxLength: 100, example: Nguyễn Văn A }
+        email: { type: string, format: email, maxLength: 254, example: user@example.com }
+        password:
+          type: string
+          minLength: 8
+          maxLength: 72
+          description: Tối đa 72 byte (giới hạn bcrypt)
+          example: password123
+    RevenueDay:
+      type: object
+      properties:
+        date: { type: string, example: '2026-12-07' }
+        total: { type: integer }
+        orderCount: { type: integer }
+    Revenue:
+      type: object
+      properties:
+        startDate: { type: string, example: '2026-12-07', description: Thứ Hai của tuần chứa ngày đã chọn }
+        endDate: { type: string, example: '2026-12-13' }
+        total: { type: integer }
+        orderCount: { type: integer }
+        days:
+          type: array
+          minItems: 7
+          maxItems: 7
+          items: { $ref: '#/components/schemas/RevenueDay' }
+
+paths:
+  /api/health:
+    get:
+      tags: [Health]
+      summary: Kiểm tra server đang chạy
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+
+  /api/auth/register:
+    post:
+      tags: [Auth]
+      summary: Đăng ký tài khoản khách hàng
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterInput' }
+      responses:
+        '201':
+          description: Đăng ký thành công
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Đăng nhập, nhận JWT (hết hạn sau 7 ngày)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginInput' }
+      responses:
+        '200':
+          description: Đăng nhập thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string }
+                  user: { $ref: '#/components/schemas/AuthUser' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      summary: Thông tin tài khoản đang đăng nhập
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthUser' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/categories:
+    get:
+      tags: [Categories]
+      summary: Danh sách danh mục (sắp xếp theo tên)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Category' }
+    post:
+      tags: [Categories]
+      summary: Tạo danh mục (admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CategoryInput' }
+      responses:
+        '201':
+          description: Đã tạo
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Category' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/categories/{id}:
+    patch:
+      tags: [Categories]
+      summary: Đổi tên danh mục (admin)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CategoryInput' }
+      responses:
+        '200':
+          description: Đã cập nhật
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Category' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/products:
+    get:
+      tags: [Products]
+      summary: Danh sách món (có tìm kiếm theo tên và lọc theo danh mục)
+      parameters:
+        - name: search
+          in: query
+          schema: { type: string, maxLength: 100 }
+          description: Tìm theo tên, không phân biệt hoa thường
+        - name: category
+          in: query
+          schema: { type: string, pattern: '^[a-fA-F0-9]{24}$' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Product' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+    post:
+      tags: [Products]
+      summary: Tạo món (admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProductInput' }
+      responses:
+        '201':
+          description: Đã tạo
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Product' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/products/{id}:
+    get:
+      tags: [Products]
+      summary: Chi tiết món
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Product' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Products]
+      summary: Cập nhật món (admin)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProductInput' }
+      responses:
+        '200':
+          description: Đã cập nhật
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Product' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/favorites:
+    get:
+      tags: [Favorites]
+      summary: Danh sách món yêu thích của tôi
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Product' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/favorites/{id}:
+    put:
+      tags: [Favorites]
+      summary: Thêm món vào yêu thích
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Favorites]
+      summary: Bỏ món khỏi yêu thích
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/orders:
+    get:
+      tags: [Orders]
+      summary: "Danh sách đơn (khách: đơn của mình; admin với all=true: tất cả)"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: all
+          in: query
+          schema: { type: string, enum: ['true'] }
+          description: Chỉ có tác dụng với tài khoản admin
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Order' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Orders]
+      summary: Đặt đơn giao hàng (thanh toán khi nhận hàng)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderInput' }
+      responses:
+        '201':
+          description: Đã tạo đơn; giá và tên món được chụp lại từ thời điểm đặt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/orders/{id}:
+    get:
+      tags: [Orders]
+      summary: Chi tiết đơn (khách chỉ xem được đơn của mình)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/orders/{id}/status:
+    patch:
+      tags: [Orders]
+      summary: Đổi trạng thái đơn (admin)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderStatusInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/reservations:
+    get:
+      tags: [Reservations]
+      summary: "Danh sách đặt bàn (khách: của mình; admin với all=true: tất cả)"
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: all
+          in: query
+          schema: { type: string, enum: ['true'] }
+          description: Chỉ có tác dụng với tài khoản admin
+        - name: phone
+          in: query
+          schema: { type: string, maxLength: 20 }
+          description: Chỉ có tác dụng với admin. Tìm theo các chữ số của số điện thoại, bỏ qua dấu cách/gạch/ngoặc
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Reservation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Reservations]
+      summary: Đặt bàn
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReservationInput' }
+      responses:
+        '201':
+          description: Đã đặt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reservation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/reservations/{id}/status:
+    patch:
+      tags: [Reservations]
+      summary: Đổi trạng thái đặt bàn (admin)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReservationStatusInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reservation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/admin/revenue:
+    get:
+      tags: [Revenue]
+      summary: Doanh thu 7 ngày (tuần Thứ Hai–Chủ Nhật, múi giờ Asia/Ho_Chi_Minh) (admin)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: date
+          in: query
+          required: true
+          schema: { type: string, pattern: '^\d{4}-\d{2}-\d{2}$', example: '2026-12-09' }
+          description: Ngày bất kỳ trong tuần cần xem (YYYY-MM-DD)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Revenue' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/uploads:
+    post:
+      tags: [Uploads]
+      summary: Tải ảnh lên (admin); chỉ JPEG/PNG/WebP, tối đa 5 MB
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Đã lưu ảnh
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url: { type: string, example: /api/images/65f0a1b2c3d4e5f607182930 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413':
+          description: Ảnh vượt quá 5 MB
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+
+  /api/images/{id}:
+    get:
+      tags: [Uploads]
+      summary: Lấy ảnh đã tải lên (không cần đăng nhập)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Dữ liệu ảnh
+          content:
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+            image/webp: { schema: { type: string, format: binary } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
